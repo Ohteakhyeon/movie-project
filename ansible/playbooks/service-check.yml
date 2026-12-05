@@ -1,0 +1,48 @@
+---
+- name: Check Web service
+  hosts: web
+  gather_facts: false
+
+  tasks:
+    - name: Check Nginx status
+      ansible.builtin.command: systemctl is-active nginx
+      changed_when: false
+
+- name: Check WAS service
+  hosts: was
+  gather_facts: false
+
+  tasks:
+    - name: Check Movie API status
+      ansible.builtin.command: systemctl is-active movie-api
+      changed_when: false
+
+- name: Check DB service
+  hosts: db
+  gather_facts: false
+
+  tasks:
+    - name: Check MariaDB status
+      ansible.builtin.command: systemctl is-active mariadb
+      changed_when: false
+
+- name: Check Monitoring services
+  hosts: monitoring
+  gather_facts: false
+
+  tasks:
+    - name: Check monitoring service status
+      ansible.builtin.command: "systemctl is-active {{ item }}"
+      loop:
+        - prometheus
+        - grafana-server
+      changed_when: false
+
+- name: Check Node Exporter
+  hosts: web:was:db
+  gather_facts: false
+
+  tasks:
+    - name: Check Node Exporter status
+      ansible.builtin.command: systemctl is-active node_exporter
+      changed_when: false

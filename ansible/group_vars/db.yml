@@ -1,0 +1,17 @@
+---
+db_service_name: mariadb
+
+db_name: movie_reservation
+db_port: 3306
+
+db_socket: /var/lib/mysql/mysql.sock
+db_datadir: /var/lib/mysql
+
+db_allowed_host: "192.168.56.%"
+
+db_max_connections: 151
+db_innodb_buffer_pool_size: 128M
+
+db_config_file: /etc/my.cnf.d/99-movie.cnf
+
+firewall_zone: public

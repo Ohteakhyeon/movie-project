@@ -1,0 +1,167 @@
+---
+- name: Configure Node Exporter
+  hosts: web:was:db
+  become: true
+  gather_facts: true
+
+  vars_files:
+    - ../vars/node_exporter.yml
+
+  tasks:
+    - name: Verify supported architecture
+      ansible.builtin.assert:
+        that:
+          - ansible_architecture in node_exporter_arch_map
+        fail_msg: "Unsupported CPU architecture"
+
+    - name: Install required packages
+      ansible.builtin.dnf:
+        name:
+          - tar
+          - gzip
+          - firewalld
+          - python3-firewall
+        state: present
+
+    - name: Create Node Exporter group
+      ansible.builtin.group:
+        name: "{{ node_exporter_group }}"
+        system: true
+        state: present
+
+    - name: Create Node Exporter user
+      ansible.builtin.user:
+        name: "{{ node_exporter_user }}"
+        group: "{{ node_exporter_group }}"
+        shell: /sbin/nologin
+        create_home: false
+        system: true
+        state: present
+
+    - name: Check Node Exporter binary
+      ansible.builtin.stat:
+        path: "{{ node_exporter_bin }}"
+      register: node_exporter_binary
+
+    - name: Check installed Node Exporter version
+      ansible.builtin.command:
+        cmd: "{{ node_exporter_bin }} --version"
+      register: installed_version
+      changed_when: false
+      check_mode: false
+      when: node_exporter_binary.stat.exists
+
+    - name: Determine installation requirement
+      ansible.builtin.set_fact:
+        node_exporter_install_required: >-
+          {{
+            not node_exporter_binary.stat.exists
+            or
+            ('version ' ~ node_exporter_version ~ ' (')
+            not in
+            (
+              (installed_version.stdout | default(''))
+              ~
+              (installed_version.stderr | default(''))
+            )
+          }}
+
+    - name: Install Node Exporter binary
+      when:
+        - node_exporter_install_required | bool
+        - not ansible_check_mode
+
+      block:
+        - name: Download Node Exporter archive
+          ansible.builtin.get_url:
+            url: "{{ node_exporter_download_url }}"
+            dest: "/tmp/{{ node_exporter_archive }}.tar.gz"
+            checksum: "sha256:{{ node_exporter_checksum_url }}"
+            mode: '0644'
+
+        - name: Extract Node Exporter archive
+          ansible.builtin.unarchive:
+            src: "/tmp/{{ node_exporter_archive }}.tar.gz"
+            dest: /tmp/
+            remote_src: true
+
+        - name: Install Node Exporter executable
+          ansible.builtin.copy:
+            src: "/tmp/{{ node_exporter_archive }}/node_exporter"
+            dest: "{{ node_exporter_bin }}"
+            remote_src: true
+            owner: root
+            group: root
+            mode: '0755'
+          notify: Restart Node Exporter
+
+        - name: Remove extracted directory
+          ansible.builtin.file:
+            path: "/tmp/{{ node_exporter_archive }}"
+            state: absent
+
+        - name: Remove downloaded archive
+          ansible.builtin.file:
+            path: "/tmp/{{ node_exporter_archive }}.tar.gz"
+            state: absent
+
+    - name: Secure Node Exporter executable
+      ansible.builtin.file:
+        path: "{{ node_exporter_bin }}"
+        owner: root
+        group: root
+        mode: '0755'
+      when:
+        - node_exporter_binary.stat.exists or not ansible_check_mode
+
+    - name: Deploy Node Exporter systemd service
+      ansible.builtin.template:
+        src: ../templates/node_exporter.service.j2
+        dest: /etc/systemd/system/node_exporter.service
+        owner: root
+        group: root
+        mode: '0644'
+        backup: true
+      notify: Restart Node Exporter
+
+    - name: Enable and start firewalld
+      ansible.builtin.systemd:
+        name: firewalld
+        state: started
+        enabled: true
+
+    - name: Allow Node Exporter port
+      ansible.posix.firewalld:
+        port: "{{ node_exporter_port }}/tcp"
+        zone: "{{ firewall_zone }}"
+        permanent: true
+        immediate: true
+        state: enabled
+
+    - name: Enable and start Node Exporter
+      ansible.builtin.systemd:
+        name: "{{ node_exporter_service }}"
+        daemon_reload: true
+        state: started
+        enabled: true
+
+    - name: Apply pending handlers
+      ansible.builtin.meta: flush_handlers
+
+    - name: Check Node Exporter metrics
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ node_exporter_port }}/metrics"
+        status_code: 200
+        return_content: false
+      register: metrics_health
+      until: (metrics_health.status | default(0)) == 200
+      retries: 5
+      delay: 3
+      when: not ansible_check_mode
+
+  handlers:
+    - name: Restart Node Exporter
+      ansible.builtin.systemd:
+        name: "{{ node_exporter_service }}"
+        daemon_reload: true
+        state: restarted

@@ -1,0 +1,28 @@
+---
+- name: Configure common OS environment
+  hosts: all
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Install common packages
+      ansible.builtin.dnf:
+        name:
+          - vim
+          - curl
+          - wget
+          - git
+          - tar
+          - unzip
+          - chrony
+        state: present
+
+    - name: Set timezone
+      community.general.timezone:
+        name: Asia/Seoul
+
+    - name: Enable and start Chrony
+      ansible.builtin.systemd:
+        name: chronyd
+        state: started
+        enabled: true

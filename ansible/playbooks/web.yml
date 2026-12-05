@@ -1,0 +1,84 @@
+---
+- name: Configure Movie Web Server
+  hosts: web
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Install Nginx and required packages
+      ansible.builtin.dnf:
+        name:
+          - nginx
+          - firewalld
+          - python3-firewall
+          - python3-libsemanage
+        state: present
+
+    - name: Enable and start firewalld
+      ansible.builtin.systemd:
+        name: firewalld
+        state: started
+        enabled: true
+
+    - name: Deploy main Nginx configuration
+      ansible.builtin.copy:
+        src: ../files/nginx.conf
+        dest: /etc/nginx/nginx.conf
+        owner: root
+        group: root
+        mode: '0644'
+        backup: true
+      notify: Reload Nginx
+
+    - name: Deploy Movie Nginx configuration
+      ansible.builtin.template:
+        src: ../templates/movie.conf.j2
+        dest: /etc/nginx/conf.d/movie.conf
+        owner: root
+        group: root
+        mode: '0644'
+        backup: true
+      notify: Reload Nginx
+
+    - name: Validate Nginx configuration
+      ansible.builtin.command: nginx -t
+      changed_when: false
+
+    - name: Allow HTTP in firewalld
+      ansible.posix.firewalld:
+        service: http
+        zone: "{{ firewall_zone }}"
+        permanent: true
+        immediate: true
+        state: enabled
+
+    - name: Allow Nginx to connect to WAS
+      ansible.posix.seboolean:
+        name: httpd_can_network_connect
+        state: true
+        persistent: true
+
+    - name: Enable and start Nginx
+      ansible.builtin.systemd:
+        name: nginx
+        state: started
+        enabled: true
+
+    - name: Apply pending handlers
+      ansible.builtin.meta: flush_handlers
+
+    - name: Check Web HTTP response
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ web_port }}/"
+        status_code: 200
+
+    - name: Check API health through Nginx
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ web_port }}/api/health"
+        status_code: 200
+
+  handlers:
+    - name: Reload Nginx
+      ansible.builtin.systemd:
+        name: nginx
+        state: reloaded

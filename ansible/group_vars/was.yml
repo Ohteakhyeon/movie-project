@@ -1,0 +1,19 @@
+---
+was_user: was01
+was_group: was01
+
+was_app_dir: /home/was01/movie-project/was
+was_port: 3001
+
+was_service_name: movie-api
+was_env_dir: /etc/movie-api
+was_env_file: /etc/movie-api/movie-api.env
+
+node_path: /usr/bin/node
+npm_path: /usr/bin/npm
+
+db_host: "192.168.56.30"
+db_port: 3306
+db_name: movie_reservation
+
+firewall_zone: public

@@ -54,3 +54,37 @@ k8s/secret.yaml
 
 # tar
 *.tar
+
+# Ansible
+*.retry
+.ansible/
+ansible.log
+ansible/vars/vault.yml
+.vault_pass*
+vault_password*
+vault-password*
+
+# Credentials
+.env
+.env.*
+!.env.example
+*.env
+*.pem
+*.key
+id_rsa
+id_ed25519
+
+# Backup
+*.bak
+*.pre-ansible
+backup/
+backups/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+*.tfplan
+crash.log

@@ -1,0 +1,112 @@
+---
+- name: Configure Movie Database Server
+  hosts: db
+  become: true
+  gather_facts: true
+
+  vars_files:
+    - ../group_vars/db.yml
+    - ../vars/vault.yml
+
+  tasks:
+    - name: Install MariaDB and required packages
+      ansible.builtin.dnf:
+        name:
+          - mariadb
+          - mariadb-server
+          - python3-PyMySQL
+          - firewalld
+          - python3-firewall
+        state: present
+
+    - name: Deploy MariaDB configuration
+      ansible.builtin.template:
+        src: ../templates/mariadb.cnf.j2
+        dest: "{{ db_config_file }}"
+        owner: root
+        group: root
+        mode: '0644'
+        backup: true
+      notify: Restart MariaDB
+
+    - name: Enable and start MariaDB
+      ansible.builtin.systemd:
+        name: "{{ db_service_name }}"
+        state: started
+        enabled: true
+
+    - name: Apply pending handlers
+      ansible.builtin.meta: flush_handlers
+
+    - name: Wait for MariaDB port
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ db_port }}"
+        timeout: 60
+      when: not ansible_check_mode
+
+    - name: Ensure movie database exists
+      community.mysql.mysql_db:
+        name: "{{ db_name }}"
+        state: present
+        login_user: root
+        login_unix_socket: "{{ db_socket }}"
+        config_file: ''
+
+    - name: Manage movie database user
+      community.mysql.mysql_user:
+        name: "{{ vault_db_user }}"
+        password: "{{ vault_db_password }}"
+        host: "{{ db_allowed_host }}"
+        priv: "{{ db_name }}.*:ALL"
+        append_privs: true
+        update_password: on_create
+        state: present
+        login_user: root
+        login_unix_socket: "{{ db_socket }}"
+        config_file: ''
+      no_log: true
+
+    - name: Enable and start firewalld
+      ansible.builtin.systemd:
+        name: firewalld
+        state: started
+        enabled: true
+
+    - name: Allow MariaDB service
+      ansible.posix.firewalld:
+        service: mysql
+        zone: "{{ firewall_zone }}"
+        permanent: true
+        immediate: true
+        state: enabled
+
+    - name: Check database connection
+      community.mysql.mysql_query:
+        login_user: root
+        login_unix_socket: "{{ db_socket }}"
+        config_file: ''
+        query: "SELECT 1 AS health"
+      register: db_health
+      when: not ansible_check_mode
+
+    - name: Check movie database tables
+      community.mysql.mysql_query:
+        login_user: root
+        login_unix_socket: "{{ db_socket }}"
+        login_db: "{{ db_name }}"
+        config_file: ''
+        query: "SHOW TABLES"
+      register: db_tables
+      when: not ansible_check_mode
+
+    - name: Display database tables
+      ansible.builtin.debug:
+        var: db_tables.query_result
+      when: not ansible_check_mode
+
+  handlers:
+    - name: Restart MariaDB
+      ansible.builtin.systemd:
+        name: "{{ db_service_name }}"
+        state: restarted

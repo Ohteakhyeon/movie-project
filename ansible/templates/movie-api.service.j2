@@ -1,0 +1,13 @@
+[Unit]
+Description=Movie Reservation API Server
+After=network.target
+
+[Service]
+User={{ was_user }}
+WorkingDirectory={{ was_app_dir }}
+EnvironmentFile={{ was_env_file }}
+ExecStart={{ npm_path }} start
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
