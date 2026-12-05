@@ -1,0 +1,27 @@
+---
+# Prometheus
+prometheus_version: "3.13.3"
+prometheus_user: prometheus
+prometheus_group: prometheus
+
+prometheus_bin: /usr/local/bin/prometheus
+prometheus_config_dir: /etc/prometheus
+prometheus_data_dir: /var/lib/prometheus
+
+prometheus_port: 9090
+prometheus_scrape_interval: 15s
+prometheus_evaluation_interval: 15s
+
+prometheus_archive: "prometheus-{{ prometheus_version }}.linux-amd64"
+prometheus_download_url: "https://github.com/prometheus/prometheus/releases/download/v{{ prometheus_version }}/{{ prometheus_archive }}.tar.gz"
+prometheus_checksum_url: "https://github.com/prometheus/prometheus/releases/download/v{{ prometheus_version }}/sha256sums.txt"
+
+# Node Exporter
+node_exporter_port: 9100
+
+# Grafana
+grafana_version: "13.2.1"
+grafana_port: 3000
+
+# Firewall
+firewall_zone: public

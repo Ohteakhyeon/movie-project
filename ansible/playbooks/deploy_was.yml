@@ -65,9 +65,18 @@
           or not was_dependencies.stat.exists
       notify: Restart Movie API
 
+    - name: Restart API when server configuration changes
+      ansible.builtin.debug:
+        msg: "WAS configuration changed."
+      changed_when: >
+        (was_env_config.changed | default(false))
+        or (was_unit_config.changed | default(false))
+      notify: Restart Movie API
+
     - name: Ensure Movie API is running
       ansible.builtin.systemd:
         name: "{{ was_service_name }}"
+        daemon_reload: true
         state: started
         enabled: true
 
@@ -95,3 +104,4 @@
       ansible.builtin.systemd:
         name: "{{ was_service_name }}"
         state: restarted
+

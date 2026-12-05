@@ -1,6 +1,7 @@
 ---
 - name: Configure Movie WAS Server
   hosts: was
+  any_errors_fatal: true
   become: true
   gather_facts: true
 
@@ -17,34 +18,16 @@
           - python3-firewall
         state: present
 
-    - name: Check application source
-      ansible.builtin.stat:
-        path: "{{ was_app_dir }}/package.json"
-      register: app_source
-
-    - name: Verify application source exists
-      ansible.builtin.assert:
-        that:
-          - app_source.stat.exists
-        fail_msg: "Application source does not exist."
-
-    - name: Check package-lock.json
-      ansible.builtin.stat:
-        path: "{{ was_app_dir }}/package-lock.json"
-      register: package_lock
-
-    - name: Verify package-lock.json exists
-      ansible.builtin.assert:
-        that:
-          - package_lock.stat.exists
-        fail_msg: "package-lock.json does not exist."
-
-    - name: Install npm dependencies
-      community.general.npm:
-        path: "{{ was_app_dir }}"
-        state: present
-      become_user: "{{ was_user }}"
-      notify: Restart Movie API
+    - name: Create application directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ was_user }}"
+        group: "{{ was_group }}"
+        mode: '0755'
+      loop:
+        - "{{ was_project_dir }}"
+        - "{{ was_app_dir }}"
 
     - name: Create environment directory
       ansible.builtin.file:
@@ -63,7 +46,12 @@
         mode: '0600'
       no_log: true
       diff: false
-      notify: Restart Movie API
+      register: was_env_config
+
+    - name: Check existing dotenv file
+      ansible.builtin.stat:
+        path: "{{ was_app_dir }}/.env"
+      register: dotenv_file
 
     - name: Restrict existing dotenv file permissions
       ansible.builtin.file:
@@ -71,6 +59,7 @@
         owner: "{{ was_user }}"
         group: "{{ was_group }}"
         mode: '0600'
+      when: dotenv_file.stat.exists
 
     - name: Deploy systemd service
       ansible.builtin.template:
@@ -80,12 +69,18 @@
         group: root
         mode: '0644'
         backup: true
-      notify: Restart Movie API
+      register: was_unit_config
 
     - name: Validate systemd service
       ansible.builtin.command:
         cmd: "systemd-analyze verify /etc/systemd/system/{{ was_service_name }}.service"
       changed_when: false
+      when: not ansible_check_mode
+
+    - name: Reload systemd configuration
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: was_unit_config.changed
 
     - name: Enable and start firewalld
       ansible.builtin.systemd:
@@ -100,30 +95,3 @@
         permanent: true
         immediate: true
         state: enabled
-
-    - name: Enable and start Movie API
-      ansible.builtin.systemd:
-        name: "{{ was_service_name }}"
-        daemon_reload: true
-        state: started
-        enabled: true
-
-    - name: Apply pending handlers
-      ansible.builtin.meta: flush_handlers
-
-    - name: Check Movie API health
-      ansible.builtin.uri:
-        url: "http://127.0.0.1:{{ was_port }}/api/health"
-        status_code: 200
-      register: api_health
-      until: (api_health.status | default(0)) == 200
-      retries: 30
-      delay: 5
-      when: not ansible_check_mode
-
-  handlers:
-    - name: Restart Movie API
-      ansible.builtin.systemd:
-        name: "{{ was_service_name }}"
-        daemon_reload: true
-        state: restarted

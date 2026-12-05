@@ -1,0 +1,232 @@
+---
+- name: Configure Monitoring Server
+  hosts: monitoring
+  any_errors_fatal: true
+  become: true
+  gather_facts: true
+
+  tasks:
+    # Common packages
+    - name: Verify supported architecture
+      ansible.builtin.assert:
+        that:
+          - ansible_architecture == "x86_64"
+
+    - name: Install required packages
+      ansible.builtin.dnf:
+        name:
+          - tar
+          - gzip
+          - firewalld
+          - python3-firewall
+        state: present
+
+    # Prometheus
+    - name: Create Prometheus group
+      ansible.builtin.group:
+        name: "{{ prometheus_group }}"
+        system: true
+        state: present
+
+    - name: Create Prometheus user
+      ansible.builtin.user:
+        name: "{{ prometheus_user }}"
+        group: "{{ prometheus_group }}"
+        shell: /sbin/nologin
+        create_home: false
+        system: true
+        state: present
+
+    - name: Create Prometheus directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ prometheus_user }}"
+        group: "{{ prometheus_group }}"
+        mode: '0755'
+      loop:
+        - "{{ prometheus_config_dir }}"
+        - "{{ prometheus_data_dir }}"
+
+    - name: Check Prometheus binary
+      ansible.builtin.stat:
+        path: "{{ prometheus_bin }}"
+      register: prometheus_binary
+
+    - name: Check installed Prometheus version
+      ansible.builtin.command:
+        cmd: "{{ prometheus_bin }} --version"
+      register: prometheus_installed_version
+      changed_when: false
+      check_mode: false
+      when: prometheus_binary.stat.exists
+
+    - name: Check promtool binary
+      ansible.builtin.stat:
+        path: /usr/local/bin/promtool
+      register: promtool_binary
+
+    - name: Determine Prometheus installation requirement
+      ansible.builtin.set_fact:
+        prometheus_install_required: >-
+          {{
+            not prometheus_binary.stat.exists
+            or not promtool_binary.stat.exists
+            or ('version ' ~ prometheus_version ~ ' (')
+            not in (
+              (prometheus_installed_version.stdout | default(''))
+              ~
+              (prometheus_installed_version.stderr | default(''))
+            )
+          }}
+
+    - name: Install Prometheus binaries
+      when:
+        - prometheus_install_required
+        - not ansible_check_mode
+      block:
+        - name: Download Prometheus archive
+          ansible.builtin.get_url:
+            url: "{{ prometheus_download_url }}"
+            dest: "/tmp/{{ prometheus_archive }}.tar.gz"
+            checksum: "sha256:{{ prometheus_checksum_url }}"
+            mode: '0644'
+
+        - name: Extract Prometheus archive
+          ansible.builtin.unarchive:
+            src: "/tmp/{{ prometheus_archive }}.tar.gz"
+            dest: /tmp
+            remote_src: true
+
+        - name: Install Prometheus executables
+          ansible.builtin.copy:
+            src: "/tmp/{{ prometheus_archive }}/{{ item }}"
+            dest: "/usr/local/bin/{{ item }}"
+            remote_src: true
+            owner: root
+            group: root
+            mode: '0755'
+          loop:
+            - prometheus
+            - promtool
+          notify: Restart Prometheus
+
+        - name: Remove temporary installation files
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - "/tmp/{{ prometheus_archive }}"
+            - "/tmp/{{ prometheus_archive }}.tar.gz"
+
+    - name: Deploy Prometheus configuration
+      ansible.builtin.template:
+        src: ../templates/prometheus.yml.j2
+        dest: "{{ prometheus_config_dir }}/prometheus.yml"
+        owner: root
+        group: "{{ prometheus_group }}"
+        mode: '0644'
+        backup: true
+        validate: "/usr/local/bin/promtool check config %s"
+      notify: Restart Prometheus
+
+    - name: Deploy Prometheus systemd service
+      ansible.builtin.template:
+        src: ../templates/prometheus.service.j2
+        dest: /etc/systemd/system/prometheus.service
+        owner: root
+        group: root
+        mode: '0644'
+        backup: true
+      notify: Restart Prometheus
+
+    - name: Enable and start Prometheus
+      ansible.builtin.systemd:
+        name: prometheus
+        daemon_reload: true
+        state: started
+        enabled: true
+
+    # Grafana
+    - name: Deploy Grafana repository
+      ansible.builtin.copy:
+        src: ../files/grafana.repo
+        dest: /etc/yum.repos.d/grafana.repo
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Install Grafana
+      ansible.builtin.dnf:
+        name: "grafana-{{ grafana_version }}-1"
+        state: present
+
+    - name: Deploy Grafana datasource
+      ansible.builtin.template:
+        src: ../templates/grafana-datasource.yml.j2
+        dest: /etc/grafana/provisioning/datasources/prometheus.yml
+        owner: root
+        group: grafana
+        mode: '0640'
+        backup: true
+      notify: Restart Grafana
+
+    - name: Enable and start Grafana
+      ansible.builtin.systemd:
+        name: grafana-server
+        state: started
+        enabled: true
+
+    # Firewall
+    - name: Enable and start firewalld
+      ansible.builtin.systemd:
+        name: firewalld
+        state: started
+        enabled: true
+
+    - name: Allow monitoring ports
+      ansible.posix.firewalld:
+        port: "{{ item }}/tcp"
+        zone: "{{ firewall_zone }}"
+        permanent: true
+        immediate: true
+        state: enabled
+      loop:
+        - "{{ prometheus_port }}"
+        - "{{ grafana_port }}"
+
+    - name: Apply pending handlers
+      ansible.builtin.meta: flush_handlers
+
+    # Health check
+    - name: Verify Prometheus
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ prometheus_port }}/-/ready"
+        status_code: 200
+      register: prometheus_health
+      until: (prometheus_health.status | default(0)) == 200
+      retries: 10
+      delay: 3
+      when: not ansible_check_mode
+
+    - name: Verify Grafana
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ grafana_port }}/api/health"
+        status_code: 200
+      register: grafana_health
+      until: (grafana_health.status | default(0)) == 200
+      retries: 10
+      delay: 3
+      when: not ansible_check_mode
+
+  handlers:
+    - name: Restart Prometheus
+      ansible.builtin.systemd:
+        name: prometheus
+        daemon_reload: true
+        state: restarted
+
+    - name: Restart Grafana
+      ansible.builtin.systemd:
+        name: grafana-server
+        state: restarted

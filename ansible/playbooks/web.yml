@@ -67,16 +67,6 @@
     - name: Apply pending handlers
       ansible.builtin.meta: flush_handlers
 
-    - name: Check Web HTTP response
-      ansible.builtin.uri:
-        url: "http://127.0.0.1:{{ web_port }}/"
-        status_code: 200
-
-    - name: Check API health through Nginx
-      ansible.builtin.uri:
-        url: "http://127.0.0.1:{{ web_port }}/api/health"
-        status_code: 200
-
   handlers:
     - name: Reload Nginx
       ansible.builtin.systemd:

@@ -1,0 +1,22 @@
+---
+# Common OS configuration
+- import_playbook: playbooks/common.yml
+
+# Database configuration and deployment
+- import_playbook: playbooks/db.yml
+- import_playbook: playbooks/deploy_db.yml
+
+# WAS configuration and deployment
+- import_playbook: playbooks/was.yml
+- import_playbook: playbooks/deploy_was.yml
+
+# Web configuration and deployment
+- import_playbook: playbooks/web.yml
+- import_playbook: playbooks/deploy_web.yml
+
+# Monitoring
+- import_playbook: playbooks/node_exporter.yml
+- import_playbook: playbooks/monitoring.yml
+
+# Service verification
+- import_playbook: playbooks/verify.yml
