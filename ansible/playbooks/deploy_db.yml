@@ -1,0 +1,136 @@
+---
+- name: Deploy Movie Database Schema and Seed Data
+  hosts: db
+  any_errors_fatal: true
+  become: true
+  gather_facts: false
+  serial: 1
+
+  vars_files:
+    - ../group_vars/db.yml
+
+  vars:
+    db_deploy_dir: /var/lib/movie-deploy
+
+  tasks:
+    - name: Create database deployment directory
+      ansible.builtin.file:
+        path: "{{ db_deploy_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+
+    - name: Copy database schema
+      ansible.builtin.copy:
+        src: ../../db/init/01-schema.sql
+        dest: "{{ db_deploy_dir }}/01-schema.sql"
+        owner: root
+        group: root
+        mode: '0600'
+
+    - name: Copy database seed
+      ansible.builtin.copy:
+        src: ../../db/init/02-seed.sql
+        dest: "{{ db_deploy_dir }}/02-seed.sql"
+        owner: root
+        group: root
+        mode: '0600'
+
+    - name: Check existing database tables
+      community.mysql.mysql_query:
+        login_user: root
+        login_unix_socket: "{{ db_socket }}"
+        login_db: "{{ db_name }}"
+        config_file: ''
+        query: |
+          SELECT COUNT(*) AS table_count
+          FROM information_schema.tables
+          WHERE table_schema = DATABASE()
+          AND table_name IN ('movies', 'reservations')
+          AND table_type = 'BASE TABLE'
+      register: existing_tables
+      when: not ansible_check_mode
+
+    - name: Check reservation index
+      community.mysql.mysql_query:
+        login_user: root
+        login_unix_socket: "{{ db_socket }}"
+        login_db: "{{ db_name }}"
+        config_file: ''
+        query: |
+          SELECT COUNT(*) AS index_count
+          FROM information_schema.statistics
+          WHERE table_schema = DATABASE()
+          AND table_name = 'reservations'
+          AND index_name = 'idx_reservations_movie_id'
+      register: existing_index
+      when: not ansible_check_mode
+
+    - name: Import database schema
+      community.mysql.mysql_db:
+        name: "{{ db_name }}"
+        state: import
+        target: "{{ db_deploy_dir }}/01-schema.sql"
+        login_user: root
+        login_unix_socket: "{{ db_socket }}"
+        config_file: ''
+        encoding: utf8mb4
+      when:
+        - not ansible_check_mode
+        - >
+          (existing_tables.query_result[0][0].table_count | int < 2)
+          or
+          (existing_index.query_result[0][0].index_count | int == 0)
+
+    - name: Check movie count
+      community.mysql.mysql_query:
+        login_user: root
+        login_unix_socket: "{{ db_socket }}"
+        login_db: "{{ db_name }}"
+        config_file: ''
+        query: "SELECT COUNT(*) AS movie_count FROM movies"
+      register: movie_count
+      when: not ansible_check_mode
+
+    - name: Check reservation count
+      community.mysql.mysql_query:
+        login_user: root
+        login_unix_socket: "{{ db_socket }}"
+        login_db: "{{ db_name }}"
+        config_file: ''
+        query: "SELECT COUNT(*) AS reservation_count FROM reservations"
+      register: reservation_count
+      when: not ansible_check_mode
+
+    - name: Import initial movie data
+      community.mysql.mysql_db:
+        name: "{{ db_name }}"
+        state: import
+        target: "{{ db_deploy_dir }}/02-seed.sql"
+        login_user: root
+        login_unix_socket: "{{ db_socket }}"
+        config_file: ''
+        encoding: utf8mb4
+      when:
+        - not ansible_check_mode
+        - movie_count.query_result[0][0].movie_count | int == 0
+        - reservation_count.query_result[0][0].reservation_count | int == 0
+
+    - name: Verify final database state
+      community.mysql.mysql_query:
+        login_user: root
+        login_unix_socket: "{{ db_socket }}"
+        login_db: "{{ db_name }}"
+        config_file: ''
+        query:
+          - "SHOW TABLES"
+          - "SELECT COUNT(*) AS movie_count FROM movies"
+          - "SELECT COUNT(*) AS reservation_count FROM reservations"
+      register: db_deploy_result
+      when: not ansible_check_mode
+
+    - name: Display database deployment result
+      ansible.builtin.debug:
+        var: db_deploy_result.query_result
+      when: not ansible_check_mode

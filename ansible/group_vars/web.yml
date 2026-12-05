@@ -6,3 +6,6 @@ web_port: 80
 web_root: /usr/share/nginx/html
 
 firewall_zone: public
+
+# Application deployment
+web_api_base_url: ""

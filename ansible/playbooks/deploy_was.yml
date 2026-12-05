@@ -1,0 +1,97 @@
+---
+- name: Deploy Movie WAS Application
+  hosts: was
+  any_errors_fatal: true
+  become: true
+  gather_facts: false
+  serial: 1
+
+  vars:
+    project_src: "{{ playbook_dir }}/../.."
+
+  tasks:
+    - name: Create project directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ was_user }}"
+        group: "{{ was_group }}"
+        mode: '0755'
+      loop:
+        - "{{ was_project_dir }}"
+        - "{{ was_app_dir }}"
+
+    - name: Deploy root package files
+      ansible.builtin.copy:
+        src: "{{ project_src }}/{{ item }}"
+        dest: "{{ was_project_dir }}/{{ item }}"
+        owner: "{{ was_user }}"
+        group: "{{ was_group }}"
+        mode: '0644'
+        backup: true
+      loop:
+        - package.json
+        - package-lock.json
+      register: root_package_deploy
+      notify: Restart Movie API
+
+    - name: Deploy WAS application files
+      ansible.builtin.copy:
+        src: "{{ project_src }}/was/{{ item }}"
+        dest: "{{ was_app_dir }}/{{ item }}"
+        owner: "{{ was_user }}"
+        group: "{{ was_group }}"
+        mode: '0644'
+        backup: true
+      loop: "{{ was_deploy_files }}"
+      register: was_source_deploy
+      notify: Restart Movie API
+
+    - name: Check installed dependencies
+      ansible.builtin.stat:
+        path: "{{ was_app_dir }}/node_modules/.package-lock.json"
+      register: was_dependencies
+
+    - name: Install WAS dependencies
+      ansible.builtin.command:
+        cmd: "{{ npm_path }} ci"
+        chdir: "{{ was_app_dir }}"
+      become_user: "{{ was_user }}"
+      when:
+        - not ansible_check_mode
+        - >
+          root_package_deploy.changed
+          or was_source_deploy.changed
+          or not was_dependencies.stat.exists
+      notify: Restart Movie API
+
+    - name: Ensure Movie API is running
+      ansible.builtin.systemd:
+        name: "{{ was_service_name }}"
+        state: started
+        enabled: true
+
+    - name: Apply pending handlers
+      ansible.builtin.meta: flush_handlers
+
+    - name: Verify WAS API health
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ was_port }}/api/health"
+        status_code: 200
+        return_content: true
+      register: was_health
+      until: (was_health.status | default(0)) == 200
+      retries: 30
+      delay: 5
+      when: not ansible_check_mode
+
+    - name: Display WAS health result
+      ansible.builtin.debug:
+        var: was_health.json
+      when: not ansible_check_mode
+
+  handlers:
+    - name: Restart Movie API
+      ansible.builtin.systemd:
+        name: "{{ was_service_name }}"
+        state: restarted

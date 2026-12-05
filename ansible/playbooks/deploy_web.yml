@@ -1,0 +1,123 @@
+---
+- name: Build Movie Web Application
+  hosts: localhost
+  any_errors_fatal: true
+  connection: local
+  become: false
+  gather_facts: false
+
+  vars:
+    project_src: "{{ playbook_dir }}/../.."
+    web_build_dir: "{{ project_src }}/web"
+
+  tasks:
+    - name: Check Node.js version
+      ansible.builtin.command:
+        cmd: node --version
+      register: node_version
+      changed_when: false
+      check_mode: false
+
+    - name: Verify Node.js major version
+      ansible.builtin.assert:
+        that:
+          - node_version.stdout is match('^v24[.]')
+        fail_msg: "Node.js 24 is required."
+
+    - name: Install Web dependencies
+      ansible.builtin.command:
+        cmd: npm ci
+        chdir: "{{ web_build_dir }}"
+      when: not ansible_check_mode
+
+    - name: Build React application
+      ansible.builtin.command:
+        cmd: npm run build
+        chdir: "{{ web_build_dir }}"
+      environment:
+        VITE_API_BASE_URL: ""
+      when: not ansible_check_mode
+
+    - name: Check build output
+      ansible.builtin.stat:
+        path: "{{ web_build_dir }}/dist/index.html"
+      register: web_build_output
+
+    - name: Verify build output exists
+      ansible.builtin.assert:
+        that:
+          - web_build_output.stat.exists
+        fail_msg: "React build output does not exist."
+
+
+- name: Deploy Movie Web Application
+  hosts: web
+  any_errors_fatal: true
+  become: true
+  gather_facts: false
+  serial: 1
+
+  vars:
+    project_src: "{{ playbook_dir }}/../.."
+    web_dist_dir: "{{ project_src }}/web/dist"
+
+  tasks:
+    - name: Ensure Web root directory exists
+      ansible.builtin.file:
+        path: "{{ web_root }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Deploy Web static files
+      ansible.builtin.copy:
+        src: "{{ web_dist_dir }}/"
+        dest: "{{ web_root }}/"
+        owner: root
+        group: root
+        mode: '0644'
+        directory_mode: '0755'
+      register: web_deploy_result
+
+    - name: Restore SELinux file contexts
+      ansible.builtin.command:
+        cmd: "restorecon -Rv {{ web_root }}"
+      register: restorecon_result
+      changed_when: restorecon_result.stdout | length > 0
+      when: not ansible_check_mode
+
+    - name: Validate Nginx configuration
+      ansible.builtin.command:
+        cmd: nginx -t
+      changed_when: false
+
+    - name: Ensure Nginx is running
+      ansible.builtin.systemd:
+        name: nginx
+        state: started
+        enabled: true
+
+    - name: Verify Web HTTP response
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ web_port }}/"
+        status_code: 200
+        return_content: true
+      register: web_health
+      when: not ansible_check_mode
+
+    - name: Verify API through Reverse Proxy
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ web_port }}/api/health"
+        status_code: 200
+        return_content: true
+      register: api_health
+      when: not ansible_check_mode
+
+    - name: Display Web deployment result
+      ansible.builtin.debug:
+        msg:
+          - "Web HTTP Status: {{ web_health.status }}"
+          - "API HTTP Status: {{ api_health.status }}"
+          - "API Response: {{ api_health.json }}"
+      when: not ansible_check_mode

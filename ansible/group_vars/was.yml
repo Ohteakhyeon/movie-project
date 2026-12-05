@@ -17,3 +17,14 @@ db_port: 3306
 db_name: movie_reservation
 
 firewall_zone: public
+
+# Application deployment
+was_project_dir: "/home/{{ was_user }}/movie-project"
+
+was_deploy_files:
+  - package.json
+  - package-lock.json
+  - config.js
+  - db.js
+  - index.js
+  - seats.js

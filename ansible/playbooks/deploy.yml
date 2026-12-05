@@ -1,0 +1,12 @@
+---
+- name: Deploy Database
+  ansible.builtin.import_playbook: deploy_db.yml
+
+- name: Deploy WAS
+  ansible.builtin.import_playbook: deploy_was.yml
+
+- name: Deploy Web
+  ansible.builtin.import_playbook: deploy_web.yml
+
+- name: Verify All Services
+  ansible.builtin.import_playbook: verify.yml

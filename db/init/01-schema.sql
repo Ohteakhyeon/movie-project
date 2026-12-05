@@ -20,4 +20,4 @@ CREATE TABLE IF NOT EXISTS reservations (
     ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE INDEX idx_reservations_movie_id ON reservations (movie_id);
+CREATE INDEX IF Not EXISTS idx_reservations_movie_id ON reservations (movie_id);

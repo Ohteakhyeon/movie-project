@@ -1,0 +1,140 @@
+---
+- name: Verify Movie Database
+  hosts: db
+  any_errors_fatal: true
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Check MariaDB service
+      ansible.builtin.command:
+        cmd: systemctl is-active mariadb
+      changed_when: false
+      check_mode: false
+
+    - name: Verify database tables
+      community.mysql.mysql_query:
+        login_user: root
+        login_unix_socket: "{{ db_socket }}"
+        login_db: "{{ db_name }}"
+        config_file: ''
+        query:
+          - "SELECT COUNT(*) AS movie_count FROM movies"
+          - "SELECT COUNT(*) AS reservation_count FROM reservations"
+      register: db_result
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Display database result
+      ansible.builtin.debug:
+        var: db_result.query_result
+      when: not ansible_check_mode
+
+
+- name: Verify Movie WAS
+  hosts: was
+  any_errors_fatal: true
+  gather_facts: false
+
+  tasks:
+    - name: Check Movie API service
+      ansible.builtin.command:
+        cmd: systemctl is-active movie-api
+      changed_when: false
+      check_mode: false
+
+    - name: Verify WAS API
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ was_port }}/api/health"
+        status_code: 200
+        return_content: true
+      register: was_health
+      when: not ansible_check_mode
+
+    - name: Validate WAS response
+      ansible.builtin.assert:
+        that:
+          - was_health.json.status == 'ok'
+          - was_health.json.database == 'mariadb'
+      when: not ansible_check_mode
+
+
+- name: Verify Movie Web
+  hosts: web
+  any_errors_fatal: true
+  gather_facts: false
+
+  tasks:
+    - name: Check Nginx service
+      ansible.builtin.command:
+        cmd: systemctl is-active nginx
+      changed_when: false
+      check_mode: false
+
+    - name: Verify Web HTTP response
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ web_port }}/"
+        status_code: 200
+      when: not ansible_check_mode
+
+    - name: Verify Reverse Proxy API
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ web_port }}/api/health"
+        status_code: 200
+        return_content: true
+      register: web_api
+      when: not ansible_check_mode
+
+    - name: Validate API response
+      ansible.builtin.assert:
+        that:
+          - web_api.json.status == 'ok'
+          - web_api.json.database == 'mariadb'
+      when: not ansible_check_mode
+
+
+- name: Verify Node Exporter
+  hosts: web:was:db
+  any_errors_fatal: true
+  gather_facts: false
+
+  tasks:
+    - name: Check Node Exporter service
+      ansible.builtin.command:
+        cmd: systemctl is-active node_exporter
+      changed_when: false
+      check_mode: false
+
+    - name: Verify metrics endpoint
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9100/metrics
+        status_code: 200
+      when: not ansible_check_mode
+
+
+- name: Verify Monitoring Services
+  hosts: monitoring
+  any_errors_fatal: true
+  gather_facts: false
+
+  tasks:
+    - name: Check monitoring services
+      ansible.builtin.command:
+        cmd: "systemctl is-active {{ item }}"
+      loop:
+        - prometheus
+        - grafana-server
+      changed_when: false
+      check_mode: false
+
+    - name: Verify Prometheus
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9090/-/ready
+        status_code: 200
+      when: not ansible_check_mode
+
+    - name: Verify Grafana
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3000/api/health
+        status_code: 200
+      when: not ansible_check_mode
