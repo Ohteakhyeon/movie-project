@@ -1,0 +1,68 @@
+---
+- name: Initialize Movie Web Release Structure
+  hosts: web
+  any_errors_fatal: true
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Create release directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      loop:
+        - "{{ web_release_base }}"
+        - "{{ web_releases_dir }}"
+        - "{{ web_releases_dir }}/{{ web_initial_release }}"
+
+    - name: Check existing Web application
+      ansible.builtin.stat:
+        path: "{{ web_root }}/index.html"
+      register: existing_web
+
+    - name: Verify existing application
+      ansible.builtin.assert:
+        that:
+          - existing_web.stat.exists
+        fail_msg: "Existing Web application not found."
+
+    - name: Check current release link
+      ansible.builtin.stat:
+        path: "{{ web_current_link }}"
+        follow: false
+      register: current_release
+
+    - name: Copy existing application to baseline release
+      ansible.builtin.copy:
+        src: "{{ web_root }}/"
+        dest: "{{ web_releases_dir }}/{{ web_initial_release }}/"
+        remote_src: true
+        mode: preserve
+      when:
+        - not current_release.stat.exists
+        - not ansible_check_mode
+
+    - name: Verify baseline release
+      ansible.builtin.stat:
+        path: "{{ web_releases_dir }}/{{ web_initial_release }}/index.html"
+      register: baseline_release
+
+    - name: Validate baseline release
+      ansible.builtin.assert:
+        that:
+          - baseline_release.stat.exists
+      when: not ansible_check_mode
+
+    - name: Create initial current release link
+      ansible.builtin.file:
+        src: "{{ web_releases_dir }}/{{ web_initial_release }}"
+        dest: "{{ web_current_link }}"
+        state: link
+        owner: root
+        group: root
+      when:
+        - not current_release.stat.exists
+        - not ansible_check_mode

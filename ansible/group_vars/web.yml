@@ -9,3 +9,17 @@ firewall_zone: public
 
 # Application deployment
 web_api_base_url: ""
+
+# Release management
+web_release_base: /opt/movie-web
+web_releases_dir: "{{ web_release_base }}/releases"
+web_current_link: "{{ web_release_base }}/current"
+web_previous_link: "{{ web_release_base }}/previous"
+web_initial_release: baseline
+
+# SELinux configuration
+web_selinux_type: httpd_sys_content_t
+web_selinux_target: "{{ web_release_base }}(/.*)?"
+
+# Release document root
+web_document_root: "{{ web_current_link }}"

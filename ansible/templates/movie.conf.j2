@@ -2,7 +2,7 @@ server {
     listen {{ web_port }} default_server;
     server_name _;
 
-    root {{ web_root }};
+    root {{ web_document_root }};
     index index.html;
 
     location / {

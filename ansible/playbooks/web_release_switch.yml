@@ -1,0 +1,138 @@
+---
+- name: Configure Web Release Document Root
+  hosts: web
+  any_errors_fatal: true
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Install SELinux management packages
+      ansible.builtin.dnf:
+        name:
+          - policycoreutils-python-utils
+          - python3-libsemanage
+        state: present
+
+    - name: Verify current release index file
+      ansible.builtin.stat:
+        path: "{{ web_current_link }}/index.html"
+      register: current_index
+
+    - name: Validate current release
+      ansible.builtin.assert:
+        that:
+          - current_index.stat.exists
+          - current_index.stat.isreg
+        fail_msg: "Current Web release is invalid."
+
+    - name: Configure persistent SELinux file context
+      community.general.sefcontext:
+        target: "{{ web_selinux_target }}"
+        setype: "{{ web_selinux_type }}"
+        state: present
+
+    - name: Apply SELinux file contexts
+      ansible.builtin.command:
+        cmd: "restorecon -Rv {{ web_release_base }}"
+      register: selinux_result
+      changed_when: selinux_result.stdout | length > 0
+      when: not ansible_check_mode
+
+    - name: Create Nginx configuration backup directory
+      ansible.builtin.file:
+        path: /var/backups/movie-web
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+
+    - name: Preserve original Nginx configuration
+      ansible.builtin.copy:
+        src: /etc/nginx/conf.d/movie.conf
+        dest: /var/backups/movie-web/movie.conf.pre-release
+        remote_src: true
+        force: false
+        mode: '0600'
+      when: not ansible_check_mode
+
+    - name: Switch Nginx document root
+      block:
+        - name: Deploy Nginx release configuration
+          ansible.builtin.template:
+            src: ../templates/movie.conf.j2
+            dest: /etc/nginx/conf.d/movie.conf
+            owner: root
+            group: root
+            mode: '0644'
+            backup: true
+          register: nginx_config
+
+        - name: Validate Nginx configuration
+          ansible.builtin.command:
+            cmd: nginx -t
+          changed_when: false
+
+        - name: Reload Nginx
+          ansible.builtin.systemd:
+            name: nginx
+            state: reloaded
+          when:
+            - nginx_config.changed
+            - not ansible_check_mode
+
+        - name: Verify Web HTTP response
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:{{ web_port }}/"
+            status_code: 200
+          when: not ansible_check_mode
+
+        - name: Verify Reverse Proxy API
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:{{ web_port }}/api/health"
+            status_code: 200
+            return_content: true
+          register: api_health
+          when: not ansible_check_mode
+
+        - name: Validate API health response
+          ansible.builtin.assert:
+            that:
+              - api_health.json.status == 'ok'
+          when: not ansible_check_mode
+
+      rescue:
+        - name: Restore previous Nginx configuration
+          ansible.builtin.copy:
+            src: >-
+              {{ nginx_config.backup_file |
+              default('/var/backups/movie-web/movie.conf.pre-release') }}
+            dest: /etc/nginx/conf.d/movie.conf
+            remote_src: true
+            owner: root
+            group: root
+            mode: '0644'
+
+        - name: Restore Nginx configuration context
+          ansible.builtin.command:
+            cmd: restorecon /etc/nginx/conf.d/movie.conf
+
+        - name: Validate restored configuration
+          ansible.builtin.command:
+            cmd: nginx -t
+          changed_when: false
+
+        - name: Reload restored Nginx configuration
+          ansible.builtin.systemd:
+            name: nginx
+            state: reloaded
+
+        - name: Verify restored Web service
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:{{ web_port }}/"
+            status_code: 200
+
+        - name: Report configuration switch failure
+          ansible.builtin.fail:
+            msg: "Document root switch failed. Previous configuration restored."
+
+      when: not ansible_check_mode
